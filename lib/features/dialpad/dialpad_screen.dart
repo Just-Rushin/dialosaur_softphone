@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../call/incoming_call_screen.dart';
 import '../../shared/widgets/dial_pad.dart';
 import '../../shared/widgets/keypad_listener.dart';
+import 'package:dialosaur_softphone/shared/sip_service.dart';
 
 class DialpadScreen extends StatefulWidget {
   const DialpadScreen({super.key, required this.isActive});
@@ -50,7 +51,10 @@ class _DialpadScreenState extends State<DialpadScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   // Placeholder until the app can register with the PBX.
-                  const Text('Not connected'),
+                  ListenableBuilder(
+                    listenable: sipService,
+                    builder: (context, _) => Text(sipService.statusLabel),
+                  ),
                   const SizedBox(height: 24),
                   SizedBox(
                     height: 56,
