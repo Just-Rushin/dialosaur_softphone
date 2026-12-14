@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../call/incoming_call_screen.dart';
 import '../../shared/widgets/dial_pad.dart';
 import '../../shared/widgets/keypad_listener.dart';
-import 'package:dialosaur_softphone/shared/sip_service.dart';
+import '../../shared/sip_service.dart';
 
 class DialpadScreen extends StatefulWidget {
   const DialpadScreen({super.key, required this.isActive});
@@ -29,8 +29,16 @@ class _DialpadScreenState extends State<DialpadScreen> {
 
   void _startCall() {
     if (_number.isEmpty) return;
+    if (sipService.status != SipStatus.registered) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Connect to the PBX in Settings first')),
+      );
+      return;
+    }
+    final number = _number;
+    sipService.call(number);
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => InCallScreen(number: _number)),
+      MaterialPageRoute(builder: (_) => InCallScreen(number: number)),
     );
   }
 

@@ -1,10 +1,13 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show MediaStream, navigator;
 import 'package:sip_ua/sip_ua.dart';
 
 enum SipStatus { disconnected, connecting, registered, failed }
 
-/// Owns the connection to Asterisk. Screens listen to it and call
-/// connect() / disconnect(), so they never touch sip_ua directly.
+enum CallStatus { idle, calling, ringing, active }
+
+/// Owns the connection to Asterisk. Screens listen to it and call its
+/// methods, so they never touch sip_ua directly.
 class SipService extends ChangeNotifier implements SipUaHelperListener {
   SipService() {
     _helper.addSipUaHelperListener(this);
@@ -16,8 +19,15 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   String? _extension;
   String? _error;
 
+  Call? _call;
+  CallStatus _callStatus = CallStatus.idle;
+  MediaStream? _localStream;
+  MediaStream? _remoteStream;
+
   SipStatus get status => _status;
   String? get error => _error;
+  CallStatus get callStatus => _callStatus;
+  MediaStream? get remoteStream => _remoteStream;
 
   String get statusLabel {
     switch (_status) {
@@ -70,11 +80,85 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     _setStatus(SipStatus.disconnected);
   }
 
+  // ---- Calls ----
+
+  Future<void> call(String number) async {
+    _callStatus = CallStatus.calling;
+    notifyListeners();
+
+    try {
+      // The browser asks for microphone permission here.
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': false,
+      });
+      if (_callStatus == CallStatus.idle) {
+        // Hung up while the permission prompt was open.
+        for (final track in stream.getTracks()) {
+          track.stop();
+        }
+        return;
+      }
+      _localStream = stream;
+      await _helper.call(number, voiceOnly: true, mediaStream: stream);
+    } catch (e, st) {
+      debugPrint('SIP call failed: $e\n$st');
+      _endCall();
+    }
+  }
+
+  void hangup() {
+    if (_call == null) {
+      _endCall();
+    } else {
+      _call!.hangup();
+    }
+  }
+
+  void setMuted(bool muted) {
+    if (muted) {
+      _call?.mute(true, false);
+    } else {
+      _call?.unmute(true, false);
+    }
+  }
+
+  void setHeld(bool held) {
+    if (held) {
+      _call?.hold();
+    } else {
+      _call?.unhold();
+    }
+  }
+
+  void sendDtmf(String digit) {
+    _call?.sendDTMF(digit);
+  }
+
+  void _endCall() {
+    final tracks = _localStream?.getTracks() ?? [];
+    for (final track in tracks) {
+      track.stop();
+    }
+    _localStream = null;
+    _remoteStream = null;
+    _call = null;
+    _callStatus = CallStatus.idle;
+    notifyListeners();
+  }
+
+  void _setCallStatus(CallStatus status) {
+    _callStatus = status;
+    notifyListeners();
+  }
+
   void _setStatus(SipStatus status, [String? error]) {
     _status = status;
     _error = error;
     notifyListeners();
   }
+
+  // ---- sip_ua events ----
 
   @override
   void registrationStateChanged(RegistrationState state) {
@@ -102,9 +186,34 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     }
   }
 
-  // Not needed yet; calls come in a later step.
   @override
-  void callStateChanged(Call call, CallState state) {}
+  void callStateChanged(Call call, CallState state) {
+    switch (state.state) {
+      case CallStateEnum.CALL_INITIATION:
+        _call = call;
+        _setCallStatus(CallStatus.calling);
+        break;
+      case CallStateEnum.PROGRESS:
+        _setCallStatus(CallStatus.ringing);
+        break;
+      case CallStateEnum.ACCEPTED:
+      case CallStateEnum.CONFIRMED:
+        _setCallStatus(CallStatus.active);
+        break;
+      case CallStateEnum.STREAM:
+        if (state.originator == Originator.remote) {
+          _remoteStream = state.stream;
+          notifyListeners();
+        }
+        break;
+      case CallStateEnum.ENDED:
+      case CallStateEnum.FAILED:
+        _endCall();
+        break;
+      default:
+        break;
+    }
+  }
 
   @override
   void onNewMessage(SIPMessageRequest msg) {}
@@ -116,6 +225,4 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   void onNewReinvite(ReInvite event) {}
 }
 
-final sipService = SipService();
-
-    
+final sipService = SipService(); 
